@@ -1,281 +1,261 @@
-#include <iostream>
-#include <fstream>
-#include <vector>
 #include <algorithm>
-#include <climits>
+#include <cstddef>
+#include <fstream>
+#include <utility>
+#include <vector>
 
 
-class graph {
-    public:
+class Graph {
+public:
+    explicit Graph(size_t vertex_count) : edge_list(vertex_count) {}
 
-    graph(int n, bool oriented) :
-        ver(n),
-        edge_list(n, std::vector<int>()),
-        input_edge_list(),
-        color(n, 0),
-        mask(n, -1),
-        parent(n, -1),
-        depth(n, 0),
-        tin(n, -1),
-        low(n, INT_MAX),
-        oriented(oriented),
-        tree(false) {}
-
-    void add_edge(int ver1, int ver2) {
-        input_edge_list.push_back(std::make_pair(ver1, ver2));
-        edge_list[ver1].push_back(ver2);
-
-        if (!oriented) {
-            edge_list[ver2].push_back(ver1);
-        }
+    void add_edge(size_t from, size_t to) {
+        size_t edge_index = input_edge_list.size();
+        input_edge_list.emplace_back(from, to);
+        edge_list[from].emplace_back(to, edge_index);
+        edge_list[to].emplace_back(from, edge_index);
     }
 
+    size_t vertex_count() const { return edge_list.size(); }
 
-    int ver;
-    std::vector<std::vector<int>> edge_list;
-    std::vector<std::pair<int, int>> input_edge_list;
+    const std::vector<std::pair<size_t, size_t>> &neighbors(size_t vertex) const {
+        return edge_list[vertex];
+    }
 
-    std::vector<int> color;
-    std::vector<int> mask;
-    std::vector<int> parent;
-    std::vector<int> depth;
-    std::vector<int> tin;
-    std::vector<int> low;
+    const std::vector<std::pair<size_t, size_t>> &edges() const {
+        return input_edge_list;
+    }
 
-    bool oriented;
-    bool tree;
+private:
+    std::vector<std::vector<std::pair<size_t, size_t>>> edge_list;
+    std::vector<std::pair<size_t, size_t>> input_edge_list;
 };
 
 
-void dfs_comp(graph &g, int start, int counter, std::vector<int> &mask) {
-    g.color[start] = 1;
-    mask[start] = counter;
-
-    for (auto j : g.edge_list[start]) {
-        if (!g.color[j]) {
-            dfs_comp(g, j, counter, mask);
-        }
-    }
-}
+class DfsVisitor {
+public:
+    void discover_vertex(size_t) {}
+    void tree_edge(size_t, size_t) {}
+    void back_edge(size_t, size_t) {}
+    void finish_edge(size_t, size_t, size_t) {}
+};
 
 
-void dfs_bridge(graph &g, int start, int &counter) {
-    g.color[start] = 1;
-    g.tin[start] = counter++;
-    g.low[start] = g.tin[start];
+template <class Visitor>
+void dfs(const Graph &g, size_t vertex, size_t parent_edge, std::vector<bool> &used, Visitor &visitor) {
+    used[vertex] = true;
+    visitor.discover_vertex(vertex);
 
-    for (auto j : g.edge_list[start]) {
-        if (j == g.parent[start]) continue;
+    for (auto [neighbor, edge_index] : g.neighbors(vertex)) {
+        if (edge_index == parent_edge) continue;
 
-        if (!g.color[j]) {
-            g.parent[j] = start;
-
-            dfs_bridge(g, j, counter);
-
-            g.low[start] = std::min(g.low[start], g.low[j]);
-
+        if (!used[neighbor]) {
+            visitor.tree_edge(vertex, neighbor);
+            dfs(g, neighbor, edge_index, used, visitor);
+            visitor.finish_edge(vertex, neighbor, edge_index);
         } else {
-            g.low[start] = std::min(g.low[start], g.tin[j]);
+            visitor.back_edge(vertex, neighbor);
         }
     }
 }
 
 
-std::vector<int> dfs_find_bridge(graph &g) {
-    int counter = 0;
+class BridgeVisitor : public DfsVisitor {
+public:
+    explicit BridgeVisitor(size_t vertex_count) : tin(vertex_count), low(vertex_count) {}
 
-    for (int i = 0; i < g.ver; i++) {
-        if (!g.color[i]) {
-            dfs_bridge(g, i, counter);
-        }
+    void discover_vertex(size_t vertex) {
+        tin[vertex] = counter++;
+        low[vertex] = tin[vertex];
     }
 
-    std::vector<int> bridges;
-
-    for (size_t i = 0; i < g.input_edge_list.size(); i++) {
-        auto [ver1, ver2] = g.input_edge_list[i];
-
-        if (g.parent[ver1] == ver2 && g.low[ver1] > g.tin[ver2]) {
-            bridges.push_back(i);
-        }
-
-        if (g.parent[ver2] == ver1 && g.low[ver2] > g.tin[ver1]) {
-            bridges.push_back(i);
-        }
+    void back_edge(size_t from, size_t to) {
+        low[from] = std::min(low[from], tin[to]);
     }
 
-    return bridges;
+    void finish_edge(size_t from, size_t to, size_t edge_index) {
+        low[from] = std::min(low[from], low[to]);
+        if (low[to] > tin[from]) bridges.push_back(edge_index);
+    }
+
+    const std::vector<size_t> &get_bridges() const { return bridges; }
+
+private:
+    size_t counter = 0;
+    std::vector<size_t> tin;
+    std::vector<size_t> low;
+    std::vector<size_t> bridges;
+};
+
+
+std::vector<size_t> find_bridges(const Graph &g) {
+    BridgeVisitor visitor(g.vertex_count());
+    std::vector<bool> used(g.vertex_count(), false);
+
+    for (size_t vertex = 0; vertex < g.vertex_count(); vertex++) {
+        if (!used[vertex]) dfs(g, vertex, g.edges().size(), used, visitor);
+    }
+
+    return visitor.get_bridges();
 }
 
 
-int dfs_ignore_bridge(graph &g, const std::vector<int> &bridges) {
-    std::vector<bool> is_bridge(g.input_edge_list.size(), false);
+class ComponentVisitor : public DfsVisitor {
+public:
+    explicit ComponentVisitor(size_t vertex_count) : components(vertex_count) {}
 
-    for (auto i : bridges) {
-        is_bridge[i] = true;
-    }
+    void discover_vertex(size_t vertex) { components[vertex] = counter; }
+    void finish_component() { counter++; }
+    size_t component_count() const { return counter; }
+    const std::vector<size_t> &get_components() const { return components; }
 
-    graph new_g(g.ver, false);
+private:
+    size_t counter = 0;
+    std::vector<size_t> components;
+};
 
-    for (size_t i = 0; i < g.input_edge_list.size(); i++) {
-        if (!is_bridge[i]) {
-            auto [ver1, ver2] = g.input_edge_list[i];
 
-            new_g.add_edge(ver1, ver2);
+ComponentVisitor find_components(const Graph &g, const std::vector<size_t> &bridges) {
+    std::vector<bool> is_bridge(g.edges().size(), false);
+    for (size_t edge_index : bridges) is_bridge[edge_index] = true;
+
+    Graph new_g(g.vertex_count());
+    for (size_t edge_index = 0; edge_index < g.edges().size(); edge_index++) {
+        if (!is_bridge[edge_index]) {
+            auto [from, to] = g.edges()[edge_index];
+            new_g.add_edge(from, to);
         }
     }
 
-    int counter = 0;
-
-    std::fill(g.mask.begin(), g.mask.end(), -1);
-
-    for (int i = 0; i < g.ver; i++) {
-        if (!new_g.color[i]) {
-            dfs_comp(new_g, i, counter, g.mask);
-
-            counter++;
+    ComponentVisitor visitor(g.vertex_count());
+    std::vector<bool> used(g.vertex_count(), false);
+    for (size_t vertex = 0; vertex < g.vertex_count(); vertex++) {
+        if (!used[vertex]) {
+            dfs(new_g, vertex, new_g.edges().size(), used, visitor);
+            visitor.finish_component();
         }
     }
-
-    return counter;
+    return visitor;
 }
 
 
-void dfs_hang(graph &g, int start) {
-    for (auto j : g.edge_list[start]) {
-        if (j == g.parent[start]) continue;
-
-        g.parent[j] = start;
-        g.depth[j] = g.depth[start] + 1;
-
-        dfs_hang(g, j);
+Graph build_bridge_tree(const Graph &g, const std::vector<size_t> &bridges, const ComponentVisitor &components) {
+    Graph bridge_tree(components.component_count());
+    const auto &component = components.get_components();
+    for (size_t edge_index : bridges) {
+        auto [from, to] = g.edges()[edge_index];
+        bridge_tree.add_edge(component[from], component[to]);
     }
+    return bridge_tree;
 }
 
 
-void hang(graph &g, int root) {
-    if (!g.tree) return;
+class TreeVisitor : public DfsVisitor {
+public:
+    explicit TreeVisitor(size_t vertex_count) : parent(vertex_count), depth(vertex_count, 0) {
+        for (size_t vertex = 0; vertex < vertex_count; vertex++) parent[vertex] = vertex;
+    }
 
-    std::fill(g.parent.begin(), g.parent.end(), -1);
-    std::fill(g.depth.begin(), g.depth.end(), 0);
+    void tree_edge(size_t from, size_t to) {
+        parent[to] = from;
+        depth[to] = depth[from] + 1;
+    }
 
-    dfs_hang(g, root);
-}
+    const std::vector<size_t> &get_parent() const { return parent; }
+    const std::vector<size_t> &get_depth() const { return depth; }
+
+private:
+    std::vector<size_t> parent;
+    std::vector<size_t> depth;
+};
 
 
-int lca(graph &g, int ver1, int ver2) {
-    static std::vector<std::vector<int>> up;
-    static int log = 0;
+class Lca {
+public:
+    Lca(const Graph &g, size_t root) {
+        TreeVisitor visitor(g.vertex_count());
+        std::vector<bool> used(g.vertex_count(), false);
+        dfs(g, root, g.edges().size(), used, visitor);
+        depth = visitor.get_depth();
+        build_table(visitor.get_parent());
+    }
 
-    if (up.empty()) {
-        log = 1;
+    size_t find(size_t from, size_t to) const {
+        if (depth[from] < depth[to]) std::swap(from, to);
+        size_t diff = depth[from] - depth[to];
 
-        while ((1 << log) <= g.ver) {
-            log++;
-        }
-
-        up.resize(log, std::vector<int>(g.ver));
-
-        for (int v = 0; v < g.ver; v++) {
-            if (g.parent[v] == -1) {
-                up[0][v] = v;
-            } else {
-                up[0][v] = g.parent[v];
+        for (size_t i = up.size(); i > 0; i--) {
+            size_t step = size_t{1} << (i - 1);
+            if (diff >= step) {
+                from = up[i - 1][from];
+                diff -= step;
             }
         }
 
-        for (int i = 1; i < log; i++) {
-            for (int v = 0; v < g.ver; v++) {
-                up[i][v] = up[i - 1][up[i - 1][v]];
+        if (from == to) return from;
+
+        for (size_t i = up.size(); i > 0; i--) {
+            if (up[i - 1][from] != up[i - 1][to]) {
+                from = up[i - 1][from];
+                to = up[i - 1][to];
+            }
+        }
+        return up[0][from];
+    }
+
+    size_t get_depth(size_t vertex) const { return depth[vertex]; }
+
+private:
+    void build_table(const std::vector<size_t> &parent) {
+        size_t levels = 1;
+        while ((size_t{1} << levels) <= parent.size()) levels++;
+        up.resize(levels, std::vector<size_t>(parent.size()));
+        up[0] = parent;
+        for (size_t i = 1; i < levels; i++) {
+            for (size_t vertex = 0; vertex < parent.size(); vertex++) {
+                up[i][vertex] = up[i - 1][up[i - 1][vertex]];
             }
         }
     }
 
-    if (g.depth[ver1] < g.depth[ver2]) {
-        std::swap(ver1, ver2);
-    }
-
-    int diff = g.depth[ver1] - g.depth[ver2];
-
-    for (int i = log - 1; i >= 0; i--) {
-        if (diff >= (1 << i)) {
-            ver1 = up[i][ver1];
-            diff -= (1 << i);
-        }
-    }
-
-    if (ver1 == ver2) return ver1;
-
-    for (int i = log - 1; i >= 0; i--) {
-        if (up[i][ver1] != up[i][ver2]) {
-            ver1 = up[i][ver1];
-            ver2 = up[i][ver2];
-        }
-    }
-
-    return g.parent[ver1];
-}
+    std::vector<std::vector<size_t>> up;
+    std::vector<size_t> depth;
+};
 
 
 int main() {
     std::ifstream in("input.txt");
     std::ofstream out("output.txt");
 
-    int n = 0;
-    int m = 0;
-
+    size_t n = 0;
+    size_t m = 0;
     in >> n >> m;
 
-    int finish = 0;
-
+    size_t finish = 0;
     in >> finish;
     finish--;
 
-    graph graph1(n, false);
-
-    for (int i = 0; i < m; i++) {
-        int ver1 = 0;
-        int ver2 = 0;
-
-        in >> ver1 >> ver2;
-
-        graph1.add_edge(ver1 - 1, ver2 - 1);
+    Graph graph1(n);
+    for (size_t i = 0; i < m; i++) {
+        size_t from = 0;
+        size_t to = 0;
+        in >> from >> to;
+        graph1.add_edge(from - 1, to - 1);
     }
 
-    std::vector<int> bridges = dfs_find_bridge(graph1);
+    std::vector<size_t> bridges = find_bridges(graph1);
+    ComponentVisitor components = find_components(graph1, bridges);
+    Graph bridge_tree = build_bridge_tree(graph1, bridges, components);
+    const auto &component = components.get_components();
+    Lca lca(bridge_tree, component[finish]);
 
-    int comp_count = dfs_ignore_bridge(graph1, bridges);
-
-    graph bridge_tree(comp_count, false);
-
-    for (auto i : bridges) {
-        auto [ver1, ver2] = graph1.input_edge_list[i];
-
-        bridge_tree.add_edge(
-            graph1.mask[ver1],
-            graph1.mask[ver2]
-        );
-    }
-
-    bridge_tree.tree = true;
-
-    hang(bridge_tree, graph1.mask[finish]);
-
-    int q = 0;
-
+    size_t q = 0;
     in >> q;
-
     while (q--) {
-        int ver1 = 0;
-        int ver2 = 0;
-
-        in >> ver1 >> ver2;
-
-        ver1 = graph1.mask[ver1 - 1];
-        ver2 = graph1.mask[ver2 - 1];
-
-        int ancestor = lca(bridge_tree, ver1, ver2);
-
-        out << bridge_tree.depth[ancestor] << "\n";
+        size_t from = 0;
+        size_t to = 0;
+        in >> from >> to;
+        size_t ancestor = lca.find(component[from - 1], component[to - 1]);
+        out << lca.get_depth(ancestor) << "\n";
     }
 }
