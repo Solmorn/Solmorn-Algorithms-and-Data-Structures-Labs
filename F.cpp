@@ -1,117 +1,196 @@
-#include <iostream>
-#include <vector>
-#include <queue>
 #include <algorithm>
-#include <string>
 #include <climits>
+#include <cstddef>
+#include <iostream>
+#include <queue>
+#include <string>
+#include <vector>
 
 
-struct edge {
-    int to;
-    int cap;
-    int flow;
+struct Edge {
+    size_t to;
+    int capacity;
 };
 
 
-class graph {
-    public:
+class Graph {
+public:
+    explicit Graph(size_t vertex_count) : edge_list(vertex_count) {}
 
-    graph(int n) :
-        ver(n),
-        edge_list(n, std::vector<int>()),
-        edges(),
-        dist(n, -1),
-        ptr(n, 0) {}
-
-    void add_edge(int ver1, int ver2, int cap) {
-        edge_list[ver1].push_back(edges.size());
-        edges.push_back({ver2, cap, 0});
-
-        edge_list[ver2].push_back(edges.size());
-        edges.push_back({ver1, 0, 0});
+    void add_edge(size_t from, size_t to, int capacity) {
+        edge_list[from].push_back(edges.size());
+        edges.push_back({to, capacity});
+        edge_list[to].push_back(edges.size());
+        edges.push_back({from, 0});
     }
 
+    size_t vertex_count() const {
+        return edge_list.size();
+    }
 
-    int ver;
-    std::vector<std::vector<int>> edge_list;
-    std::vector<edge> edges;
-    std::vector<int> dist;
-    std::vector<int> ptr;
+    size_t edge_count() const {
+        return edges.size();
+    }
+
+    const std::vector<size_t> &get_edges(size_t vertex) const {
+        return edge_list[vertex];
+    }
+
+    const Edge &get_edge(size_t id) const {
+        return edges[id];
+    }
+
+private:
+    std::vector<std::vector<size_t>> edge_list;
+    std::vector<Edge> edges;
 };
 
 
-bool bfs(graph &g, int start, int finish) {
-    std::fill(g.dist.begin(), g.dist.end(), -1);
+class Dinic {
+public:
+    explicit Dinic(const Graph &graph) : graph(graph), flow(graph.edge_count(), 0),
+        dist(graph.vertex_count(), -1), ptr(graph.vertex_count(), 0) {}
 
-    std::queue<int> queue;
+    int max_flow(size_t start, size_t finish) {
+        std::fill(flow.begin(), flow.end(), 0);
+        int answer = 0;
 
-    g.dist[start] = 0;
-    queue.push(start);
+        while (bfs(start, finish)) {
+            std::fill(ptr.begin(), ptr.end(), 0);
 
-    while (!queue.empty()) {
-        int v = queue.front();
-        queue.pop();
+            while (true) {
+                int pushed = dfs_flow(start, finish, INT_MAX);
+                if (pushed == 0) break;
+                answer += pushed;
+            }
+        }
 
-        for (auto id : g.edge_list[v]) {
-            int to = g.edges[id].to;
+        return answer;
+    }
 
-            if (g.edges[id].cap > g.edges[id].flow && g.dist[to] == -1) {
-                g.dist[to] = g.dist[v] + 1;
-                queue.push(to);
+    int get_flow(size_t id) const {
+        return flow[id];
+    }
+
+private:
+    bool bfs(size_t start, size_t finish) {
+        std::fill(dist.begin(), dist.end(), -1);
+        std::queue<size_t> queue;
+        dist[start] = 0;
+        queue.push(start);
+
+        while (!queue.empty()) {
+            size_t vertex = queue.front();
+            queue.pop();
+
+            for (size_t id : graph.get_edges(vertex)) {
+                const Edge &edge = graph.get_edge(id);
+                size_t to = edge.to;
+
+                if (edge.capacity > flow[id] && dist[to] == -1) {
+                    dist[to] = dist[vertex] + 1;
+                    queue.push(to);
+                }
+            }
+        }
+
+        return dist[finish] != -1;
+    }
+
+    int dfs_flow(size_t start, size_t finish, int available_flow) {
+        if (start == finish || available_flow == 0) return available_flow;
+
+        const auto &edges = graph.get_edges(start);
+
+        for (size_t &i = ptr[start]; i < edges.size(); i++) {
+            size_t id = edges[i];
+            const Edge &edge = graph.get_edge(id);
+            size_t to = edge.to;
+
+            if (dist[to] != dist[start] + 1) continue;
+
+            int capacity = edge.capacity - flow[id];
+            int pushed = dfs_flow(to, finish, std::min(available_flow, capacity));
+
+            if (pushed == 0) continue;
+
+            flow[id] += pushed;
+            flow[id ^ 1] -= pushed;
+
+            return pushed;
+        }
+
+        return 0;
+    }
+
+    const Graph &graph;
+    std::vector<int> flow;
+    std::vector<int> dist;
+    std::vector<size_t> ptr;
+};
+
+
+Graph build_network(const std::vector<std::string> &field, size_t n, size_t m) {
+    size_t start = n + m;
+    size_t finish = n + m + 1;
+    Graph graph(n + m + 2);
+
+    for (size_t i = 0; i < n; i++) {
+        int count = 0;
+        int crosses = 0;
+
+        for (size_t j = 0; j < m; j++) {
+            if (field[i][j] != 'X') count++;
+            if (field[i][j] == '+') crosses++;
+
+            if (field[i][j] == '?') {
+                graph.add_edge(i, n + j, 1);
+            }
+        }
+
+        graph.add_edge(start, i, count / 2 - crosses);
+    }
+
+    for (size_t j = 0; j < m; j++) {
+        int count = 0;
+        int crosses = 0;
+
+        for (size_t i = 0; i < n; i++) {
+            if (field[i][j] != 'X') count++;
+            if (field[i][j] == '+') crosses++;
+        }
+
+        graph.add_edge(n + j, finish, count / 2 - crosses);
+    }
+
+    return graph;
+}
+
+
+void fill_field(std::vector<std::string> &field, size_t n, size_t m) {
+    Graph graph = build_network(field, n, m);
+    Dinic dinic(graph);
+    dinic.max_flow(n + m, n + m + 1);
+
+    for (size_t i = 0; i < n; i++) {
+        for (size_t id : graph.get_edges(i)) {
+            size_t to = graph.get_edge(id).to;
+
+            if (to < n || to >= n + m) continue;
+
+            if (dinic.get_flow(id) == 1) {
+                field[i][to - n] = '+';
+            } else {
+                field[i][to - n] = '-';
             }
         }
     }
-
-    return g.dist[finish] != -1;
-}
-
-
-int dfs_flow(graph &g, int start, int finish, int flow) {
-    if (start == finish || flow == 0) return flow;
-
-    for (int &i = g.ptr[start]; i < (int)g.edge_list[start].size(); i++) {
-        int id = g.edge_list[start][i];
-        int to = g.edges[id].to;
-
-        if (g.dist[to] != g.dist[start] + 1) continue;
-
-        int cap = g.edges[id].cap - g.edges[id].flow;
-        int pushed = dfs_flow(g, to, finish, std::min(flow, cap));
-
-        if (pushed == 0) continue;
-
-        g.edges[id].flow += pushed;
-        g.edges[id ^ 1].flow -= pushed;
-
-        return pushed;
-    }
-
-    return 0;
-}
-
-
-int dinic(graph &g, int start, int finish) {
-    int answer = 0;
-
-    while (bfs(g, start, finish)) {
-        std::fill(g.ptr.begin(), g.ptr.end(), 0);
-
-        while (true) {
-            int flow = dfs_flow(g, start, finish, INT_MAX);
-
-            if (flow == 0) break;
-
-            answer += flow;
-        }
-    }
-
-    return answer;
 }
 
 
 int main() {
-    int n = 0;
-    int m = 0;
+    size_t n = 0;
+    size_t m = 0;
 
     std::cin >> n >> m;
 
@@ -121,54 +200,9 @@ int main() {
         std::cin >> row;
     }
 
-    int start = n + m;
-    int finish = n + m + 1;
+    fill_field(field, n, m);
 
-    graph graph1(n + m + 2);
-
-    for (int i = 0; i < n; i++) {
-        int count = 0;
-        int crosses = 0;
-
-        for (int j = 0; j < m; j++) {
-            if (field[i][j] != 'X') count++;
-            if (field[i][j] == '+') crosses++;
-
-            if (field[i][j] == '?') {
-                graph1.add_edge(i, n + j, 1);
-            }
-        }
-
-        graph1.add_edge(start, i, count / 2 - crosses);
-    }
-
-    for (int j = 0; j < m; j++) {
-        int count = 0;
-        int crosses = 0;
-
-        for (int i = 0; i < n; i++) {
-            if (field[i][j] != 'X') count++;
-            if (field[i][j] == '+') crosses++;
-        }
-
-        graph1.add_edge(n + j, finish, count / 2 - crosses);
-    }
-
-    dinic(graph1, start, finish);
-
-    for (int i = 0; i < n; i++) {
-        for (auto id : graph1.edge_list[i]) {
-            int to = graph1.edges[id].to;
-
-            if (to < n || to >= n + m) continue;
-
-            if (graph1.edges[id].flow == 1) {
-                field[i][to - n] = '+';
-            } else {
-                field[i][to - n] = '-';
-            }
-        }
-
-        std::cout << field[i] << "\n";
+    for (const auto &row : field) {
+        std::cout << row << "\n";
     }
 }
