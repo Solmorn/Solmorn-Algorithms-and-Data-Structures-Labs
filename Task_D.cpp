@@ -1,156 +1,189 @@
-#include <iostream>
-#include <fstream>
-#include <vector>
 #include <algorithm>
 #include <climits>
+#include <fstream>
+#include <utility>
+#include <vector>
 
 
-struct edge {
-    int ver1;
-    int ver2;
+struct Edge {
+    size_t from;
+    size_t to;
     int weight;
 };
 
 
-class graph {
-    public:
+class Graph {
+public:
+    explicit Graph(size_t vertex_count) : edge_list(vertex_count) {}
 
-    graph(int n) :
-        ver(n),
-        edge_list(n, std::vector<std::pair<int, int>>()),
-        input_edge_list(),
-        parent(n, -1),
-        depth(n, 0),
-        parent_weight(n, 0),
-        tree(false) {}
-
-    void add_edge(int ver1, int ver2, int weight) {
-        edge_list[ver1].push_back(std::make_pair(ver2, weight));
-        edge_list[ver2].push_back(std::make_pair(ver1, weight));
-
-        input_edge_list.push_back({ver1, ver2, weight});
+    void add_edge(size_t from, size_t to, int weight) {
+        edge_list[from].push_back({to, weight});
+        edge_list[to].push_back({from, weight});
     }
 
+    size_t vertex_count() const {
+        return edge_list.size();
+    }
 
-    int ver;
-    std::vector<std::vector<std::pair<int, int>>> edge_list;
-    std::vector<edge> input_edge_list;
+    const std::vector<std::pair<size_t, int>> &neighbors(size_t vertex) const {
+        return edge_list[vertex];
+    }
 
-    std::vector<int> parent;
-    std::vector<int> depth;
-    std::vector<int> parent_weight;
-
-    bool tree;
+private:
+    std::vector<std::vector<std::pair<size_t, int>>> edge_list;
 };
 
 
-class dsu {
-    public:
-
-    dsu(int n) :
-        parent(n),
-        rank(n, 0) {
-            for (int i = 0; i < n; i++) {
-                parent[i] = i;
-            }
+class Dsu {
+public:
+    explicit Dsu(size_t vertex_count) : parent(vertex_count), rank(vertex_count, 0) {
+        for (size_t vertex = 0; vertex < vertex_count; vertex++) {
+            parent[vertex] = vertex;
         }
-
-    int find(int v) {
-        if (parent[v] == v) return v;
-
-        parent[v] = find(parent[v]);
-
-        return parent[v];
     }
 
-    bool merge(int ver1, int ver2) {
-        ver1 = find(ver1);
-        ver2 = find(ver2);
+    bool merge(size_t from, size_t to) {
+        from = find(from);
+        to = find(to);
 
-        if (ver1 == ver2) return false;
+        if (from == to) return false;
 
-        if (rank[ver1] < rank[ver2]) {
-            std::swap(ver1, ver2);
+        if (rank[from] < rank[to]) {
+            std::swap(from, to);
         }
 
-        parent[ver2] = ver1;
+        parent[to] = from;
 
-        if (rank[ver1] == rank[ver2]) {
-            rank[ver1]++;
+        if (rank[from] == rank[to]) {
+            rank[from]++;
         }
 
         return true;
     }
 
+private:
+    size_t find(size_t vertex) {
+        if (parent[vertex] == vertex) return vertex;
 
-    std::vector<int> parent;
-    std::vector<int> rank;
+        parent[vertex] = find(parent[vertex]);
+
+        return parent[vertex];
+    }
+
+    std::vector<size_t> parent;
+    std::vector<size_t> rank;
 };
 
 
-void dfs_hang(graph &g, int v) {
-    for (auto edge : g.edge_list[v]) {
-        int to = edge.first;
+template <typename Visitor>
+void dfs(const Graph &graph, size_t vertex, size_t parent, Visitor &visitor) {
+    for (const auto &edge : graph.neighbors(vertex)) {
+        size_t to = edge.first;
         int weight = edge.second;
 
-        if (to == g.parent[v]) continue;
+        if (to == parent) continue;
 
-        g.parent[to] = v;
-        g.depth[to] = g.depth[v] + 1;
-        g.parent_weight[to] = weight;
-
-        dfs_hang(g, to);
+        visitor.tree_edge(vertex, to, weight);
+        dfs(graph, to, vertex, visitor);
     }
 }
 
 
-void hang(graph &g, int root) {
-    if (!g.tree) return;
+class TreeVisitor {
+public:
+    explicit TreeVisitor(size_t vertex_count) : parent(vertex_count), depth(vertex_count, 0), parent_weight(vertex_count, 0) {}
 
-    g.parent[root] = -1;
-    g.depth[root]  = 0;
-
-    dfs_hang(g, root);
-}
-
-
-int lca(graph &g, int ver1, int ver2) {
-    while (g.depth[ver1] > g.depth[ver2]) {
-        ver1 = g.parent[ver1];
+    void tree_edge(size_t from, size_t to, int weight) {
+        parent[to] = from;
+        depth[to] = depth[from] + 1;
+        parent_weight[to] = weight;
     }
 
-    while (g.depth[ver2] > g.depth[ver1]) {
-        ver2 = g.parent[ver2];
+    size_t get_parent(size_t vertex) const {
+        return parent[vertex];
     }
 
-    while (ver1 != ver2) {
-        ver1 = g.parent[ver1];
-        ver2 = g.parent[ver2];
+    size_t get_depth(size_t vertex) const {
+        return depth[vertex];
     }
 
-    return ver1;
-}
-
-
-int min_edge(graph &g, int ver1, int ver2) {
-    if (ver1 == ver2) return 0;
-
-    int ancestor = lca(g, ver1, ver2);
-    int answer = INT_MAX;
-
-    while (ver1 != ancestor) {
-        answer = std::min(answer, g.parent_weight[ver1]);
-
-        ver1 = g.parent[ver1];
+    int get_parent_weight(size_t vertex) const {
+        return parent_weight[vertex];
     }
 
-    while (ver2 != ancestor) {
-        answer = std::min(answer, g.parent_weight[ver2]);
+private:
+    std::vector<size_t> parent;
+    std::vector<size_t> depth;
+    std::vector<int> parent_weight;
+};
 
-        ver2 = g.parent[ver2];
+
+class Lca {
+public:
+    Lca(const Graph &tree, size_t root) : visitor(tree.vertex_count()) {
+        dfs(tree, root, root, visitor);
     }
 
-    return answer;
+    int min_edge(size_t from, size_t to) const {
+        if (from == to) return 0;
+
+        size_t ancestor = find_ancestor(from, to);
+        int answer = INT_MAX;
+
+        while (from != ancestor) {
+            answer = std::min(answer, visitor.get_parent_weight(from));
+            from = visitor.get_parent(from);
+        }
+
+        while (to != ancestor) {
+            answer = std::min(answer, visitor.get_parent_weight(to));
+            to = visitor.get_parent(to);
+        }
+
+        return answer;
+    }
+
+private:
+    size_t find_ancestor(size_t from, size_t to) const {
+        while (visitor.get_depth(from) > visitor.get_depth(to)) {
+            from = visitor.get_parent(from);
+        }
+
+        while (visitor.get_depth(to) > visitor.get_depth(from)) {
+            to = visitor.get_parent(to);
+        }
+
+        while (from != to) {
+            from = visitor.get_parent(from);
+            to = visitor.get_parent(to);
+        }
+
+        return from;
+    }
+
+    TreeVisitor visitor;
+};
+
+
+Graph build_maximum_spanning_tree(size_t vertex_count, std::vector<Edge> edges) {
+    std::sort(edges.begin(), edges.end(), [](const Edge &first, const Edge &second) {
+        return first.weight > second.weight;
+    });
+
+    Graph tree(vertex_count);
+    Dsu sets(vertex_count);
+    size_t edge_count = 0;
+
+    for (const auto &edge : edges) {
+        if (sets.merge(edge.from, edge.to)) {
+            tree.add_edge(edge.from, edge.to, edge.weight);
+            edge_count++;
+
+            if (edge_count == vertex_count - 1) break;
+        }
+    }
+
+    return tree;
 }
 
 
@@ -158,57 +191,31 @@ int main() {
     std::ifstream in("input.txt");
     std::ofstream out("output.txt");
 
-    int n = 0;
-    int m = 0;
-    int k = 0;
+    size_t n = 0;
+    size_t m = 0;
+    size_t k = 0;
 
     in >> n >> m >> k;
 
-    graph graph1(n);
-    graph graph2(n);
+    std::vector<Edge> edges;
 
-    for (int i = 0; i < m; i++) {
-        int ver1   = 0;
-        int ver2   = 0;
+    for (size_t i = 0; i < m; i++) {
+        size_t from = 0;
+        size_t to = 0;
         int weight = 0;
 
-        in >> ver1 >> ver2 >> weight;
-
-        graph1.add_edge(ver1 - 1, ver2 - 1, weight);
+        in >> from >> to >> weight;
+        edges.push_back({from - 1, to - 1, weight});
     }
 
-    std::sort(
-        graph1.input_edge_list.begin(),
-        graph1.input_edge_list.end(),
-        [](const edge &edge1, const edge &edge2) {
-            return edge1.weight > edge2.weight;
-        }
-    );
-
-    dsu sets(n);
-
-    int edge_count = 0;
-
-    for (auto edge : graph1.input_edge_list) {
-        if (sets.merge(edge.ver1, edge.ver2)) {
-            graph2.add_edge(edge.ver1, edge.ver2, edge.weight);
-
-            edge_count++;
-
-            if (edge_count == n - 1) break;
-        }
-    }
-
-    graph2.tree = true;
-
-    hang(graph2, 0);
+    Graph tree = build_maximum_spanning_tree(n, edges);
+    Lca lca(tree, 0);
 
     while (k--) {
-        int ver1 = 0;
-        int ver2 = 0;
+        size_t from = 0;
+        size_t to = 0;
 
-        in >> ver1 >> ver2;
-
-        out << min_edge(graph2, ver1 - 1, ver2 - 1) << "\n";
+        in >> from >> to;
+        out << lca.min_edge(from - 1, to - 1) << "\n";
     }
 }
