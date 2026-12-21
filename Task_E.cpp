@@ -28,42 +28,62 @@ class DfsVisitor {
 public:
     virtual void discover_vertex(size_t) {}
     virtual void finish_vertex(size_t) {}
+    virtual void finish_tree() {}
     virtual ~DfsVisitor() = default;
 };
 
 
-class Dfs {
-public:
-    explicit Dfs(const Graph &graph) :
-        graph(graph), used(graph.vertex_count(), false) {}
+struct DfsFrame {
+    size_t vertex;
+    size_t next_neighbor;
+};
 
-    bool visited(size_t vertex) const {
-        return used[vertex];
-    }
 
-    void visit(size_t vertex, DfsVisitor &visitor) {
-        used[vertex] = true;
-        visitor.discover_vertex(vertex);
+void dfs(const Graph &graph, const std::vector<size_t> &order, DfsVisitor &visitor) {
+    std::vector<bool> used(graph.vertex_count(), false);
+    std::vector<DfsFrame> stack(graph.vertex_count());
 
-        for (size_t neighbor : graph.neighbors(vertex)) {
+    for (size_t start : order) {
+        if (used[start]) {
+            continue;
+        }
+
+        size_t stack_size = 1;
+        stack[0] = {start, 0};
+        used[start] = true;
+        visitor.discover_vertex(start);
+
+        while (stack_size > 0) {
+            DfsFrame &frame = stack[stack_size - 1];
+            const std::vector<size_t> &neighbors = graph.neighbors(frame.vertex);
+
+            if (frame.next_neighbor == neighbors.size()) {
+                visitor.finish_vertex(frame.vertex);
+                stack_size--;
+                continue;
+            }
+
+            size_t neighbor = neighbors[frame.next_neighbor++];
+
             if (!used[neighbor]) {
-                visit(neighbor, visitor);
+                used[neighbor] = true;
+                visitor.discover_vertex(neighbor);
+                stack[stack_size++] = {neighbor, 0};
             }
         }
 
-        visitor.finish_vertex(vertex);
+        visitor.finish_tree();
     }
-
-private:
-    const Graph &graph;
-    std::vector<bool> used;
-};
+}
 
 
 class OrderVisitor : public DfsVisitor {
 public:
+    explicit OrderVisitor(size_t vertex_count) :
+        order(vertex_count), next_position(vertex_count) {}
+
     void finish_vertex(size_t vertex) override {
-        order.push_back(vertex);
+        order[--next_position] = vertex;
     }
 
     const std::vector<size_t> &result() const {
@@ -72,21 +92,35 @@ public:
 
 private:
     std::vector<size_t> order;
+    size_t next_position;
+};
+
+
+struct Components {
+    std::vector<size_t> labels;
+    size_t count = 0;
 };
 
 
 class ComponentVisitor : public DfsVisitor {
 public:
-    ComponentVisitor(std::vector<size_t> &components, size_t component) :
-        components(components), component(component) {}
+    explicit ComponentVisitor(size_t vertex_count) :
+        components{std::vector<size_t>(vertex_count), 0} {}
 
     void discover_vertex(size_t vertex) override {
-        components[vertex] = component;
+        components.labels[vertex] = components.count;
+    }
+
+    void finish_tree() override {
+        components.count++;
+    }
+
+    const Components &result() const {
+        return components;
     }
 
 private:
-    std::vector<size_t> &components;
-    size_t component;
+    Components components;
 };
 
 
@@ -103,38 +137,21 @@ Graph reverse_graph(const Graph &graph) {
 }
 
 
-struct Components {
-    std::vector<size_t> labels;
-    size_t count = 0;
-};
-
-
 Components find_components(const Graph &graph) {
-    Dfs dfs(graph);
-    OrderVisitor visitor;
+    std::vector<size_t> order(graph.vertex_count());
 
     for (size_t vertex = 0; vertex < graph.vertex_count(); vertex++) {
-        if (!dfs.visited(vertex)) {
-            dfs.visit(vertex, visitor);
-        }
+        order[vertex] = vertex;
     }
+
+    OrderVisitor order_visitor(graph.vertex_count());
+    dfs(graph, order, order_visitor);
 
     Graph reversed = reverse_graph(graph);
-    Dfs reverse_dfs(reversed);
-    Components result{std::vector<size_t>(graph.vertex_count()), 0};
-    const std::vector<size_t> &order = visitor.result();
+    ComponentVisitor component_visitor(graph.vertex_count());
+    dfs(reversed, order_visitor.result(), component_visitor);
 
-    for (size_t i = order.size(); i > 0; i--) {
-        size_t vertex = order[i - 1];
-
-        if (!reverse_dfs.visited(vertex)) {
-            ComponentVisitor component_visitor(result.labels, result.count);
-            reverse_dfs.visit(vertex, component_visitor);
-            result.count++;
-        }
-    }
-
-    return result;
+    return component_visitor.result();
 }
 
 
